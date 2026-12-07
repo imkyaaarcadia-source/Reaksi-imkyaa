@@ -15,6 +15,8 @@
     flex-wrap: wrap; gap: 10px; justify-content: center; }
   button { padding: 11px 18px; border: 2px solid #fff; border-radius: 24px;
     font-size: 15px; background: #000a; color: #fff; }
+  #credit { position: absolute; bottom: 3px; right: 8px; font-size: 10px;
+    opacity: 0.7; pointer-events: none; text-shadow: 0 0 4px #000; }
   #status { position: absolute; bottom: 74px; left: 0; right: 0;
     text-align: center; font-size: 13px; text-shadow: 0 0 5px #000; }
 </style>
@@ -24,13 +26,14 @@
   <video id="video" playsinline muted></video>
   <canvas id="canvas"></canvas>
   <div id="status">Tekan Mulai</div>
+  <div id="credit">by imkyaa</div>
   <div id="bar">
     <button id="start">Mulai</button>
     <button id="rec" disabled>Rekam</button>
     <button id="snap" disabled>Foto</button>
     <button id="snd">Suara: On</button>
-    <button id="crown">Telinga: On</button>
-    <button id="mask">Topeng: Cyber Mesh</button>
+    <button id="crown">Telinga: Off</button>
+    <button id="mask">Topeng: Off</button>
     <button id="color">Warna</button>
     <button id="clear">Hapus</button>
   </div>
@@ -598,9 +601,18 @@ function updateAudio(now) {
 }
 
 // ================= Telinga neon di kepala =================
-let faceLm = null, faceRes = null, crownOn = true, frameN = 0;
+let faceLm = null, faceRes = null, crownOn = false, frameN = 0;
 const ear = [{ a: 0, v: 0 }, { a: 0, v: 0 }];
 let prevHead = null, perk = 0;
+function drawCredit() {
+  ctx.save();
+  ctx.font = `${Math.round(W * 0.026)}px system-ui, sans-serif`;
+  ctx.textAlign = "right"; ctx.textBaseline = "bottom";
+  ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.shadowColor = "#000"; ctx.shadowBlur = 4;
+  ctx.fillText("by imkyaa", W - W * 0.02, H - H * 0.015);
+  ctx.restore();
+}
+
 function drawEars() {
   if (!crownOn || !faceRes || !faceRes.faceLandmarks.length) { prevHead = null; return; }
   const lm = faceRes.faceLandmarks[0], t = tNow / 1000;
@@ -652,7 +664,7 @@ function drawEars() {
 }
 
 // ================= Topeng wajah =================
-let maskStyle = 1;                    // 0 mati, 1 Cyber Mesh, 2 Emas, 3 Galaxy
+let maskStyle = 0;                    // 0 mati, 1 Cyber Mesh, 2 Emas, 3 Galaxy
 const MASK_NAME = ["Off", "Cyber Mesh", "Emas", "Galaxy"];
 const OVAL = [10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
 const EYE_L = [33,7,163,144,145,153,154,155,133,173,157,158,159,160,161,246];
@@ -794,6 +806,7 @@ function loop() {
     }
     drawMask();
     drawEars();
+    if (recorder && recorder.state === "recording") drawCredit();
     updateAudio(tNow);
 
     let top = null, max = 0.3;
@@ -881,6 +894,7 @@ crownBtn.onclick = () => {
 
 snapBtn.onclick = () => {
   if (!W) return;
+  drawCredit();
   canvas.toBlob(b => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(b); a.download = "foto.png"; a.click();
