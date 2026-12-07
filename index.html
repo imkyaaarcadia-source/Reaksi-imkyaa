@@ -27,13 +27,16 @@
   <div id="bar">
     <button id="start">Mulai</button>
     <button id="rec" disabled>Rekam</button>
+    <button id="snap" disabled>Foto</button>
+    <button id="snd">Suara: On</button>
+    <button id="crown">Mahkota: On</button>
     <button id="color">Warna</button>
     <button id="clear">Hapus</button>
   </div>
 </div>
 
 <script type="module">
-import { HandLandmarker, FilesetResolver } from
+import { HandLandmarker, FaceLandmarker, FilesetResolver } from
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm";
 
 const video = document.getElementById("video");
@@ -42,6 +45,9 @@ const ctx = canvas.getContext("2d");
 const statusEl = document.getElementById("status");
 const startBtn = document.getElementById("start");
 const recBtn = document.getElementById("rec");
+const snapBtn = document.getElementById("snap");
+const sndBtn = document.getElementById("snd");
+const crownBtn = document.getElementById("crown");
 const colorBtn = document.getElementById("color");
 const clearBtn = document.getElementById("clear");
 
@@ -62,7 +68,9 @@ function classifyHand(lm) {
     TIPS.map((t, i) => d(lm[t], lm[0]) > d(lm[PIPS[i]], lm[0]) * 1.3);
   let kind = null;
   if (idx && !mid && !ring && !pinky) kind = "point";
+  else if (idx && mid && !ring && !pinky) kind = "peace";
   else if (idx && pinky && !mid && !ring) kind = "rock";
+  else if (idx && mid && ring && pinky) kind = "open";
   else if (!fi && !fm && !fr && !fp) {
     // arah jempol: dari pangkal (lm[2]) ke ujung (lm[4]); harus dominan vertikal
     const dx = (lm[4].x - lm[2].x) * W;
@@ -83,7 +91,7 @@ function isHeart(a, b) {
   return t < 0.9 * s && i < 1.1 * s && above > 0.3 * s;
 }
 
-const TWO = { thumbs_up: "fire", thumbs_down: "storm", rock: "club" };
+const TWO = { thumbs_up: "fire", thumbs_down: "storm", rock: "club", open: "orb" };
 
 function detect(res) {
   const hands = res.landmarks.map(classifyHand);
@@ -94,6 +102,7 @@ function detect(res) {
       raw = TWO[hands[0].kind];
   }
   if (!raw && hands.some(h => h.kind === "point")) raw = "draw";
+  if (!raw && hands.some(h => h.kind === "peace")) raw = "sparkle";
   return { raw, hands };
 }
 
@@ -162,7 +171,7 @@ function updatePen(hands, drawing) {
 }
 
 // ================= Efek =================
-const lv = { storm: 0, love: 0, club: 0, fire: 0 };
+const lv = { storm: 0, love: 0, club: 0, fire: 0, orb: 0, sparkle: 0 };
 let hearts = [], sparks = [];
 let lastBurst = 0;
 
@@ -222,7 +231,7 @@ function drawStorm(res) {
   // petir baru
   if (a > 0.6 && boltLife <= 0 && Math.random() < 0.012) {
     bolt = makeBolt(W * (0.1 + Math.random() * 0.8));
-    boltLife = 9; flash = 1; flash2 = Math.random() < 0.5;
+    boltLife = 9; flash = 1; flash2 = Math.random() < 0.5; sfxThunder();
   }
 
   // awan gelap bergerak di atas
@@ -358,6 +367,7 @@ function drawStorm(res) {
 }
 
 function drawLove(center, active) {
+  if (active === "love" && Math.random() < 0.08) sfxChime();
   if (active === "love")
     for (let i = 0; i < 3; i++)
       hearts.push({ x: center.x + (Math.random() - 0.5) * W * 0.6,
@@ -442,7 +452,7 @@ function drawClub(res) {
 
 function drawFire(active, now) {
   if (active === "fire" && now - lastBurst > 350) {
-    lastBurst = now;
+    lastBurst = now; sfxPop();
     const bx = W * (0.15 + Math.random() * 0.7), by = H * (0.12 + Math.random() * 0.4);
     const hue = 30 + Math.random() * 40;
     for (let i = 0; i < 40; i++) {
@@ -461,11 +471,167 @@ function drawFire(active, now) {
   ctx.restore();
 }
 
+// ===== Energy orb: dua telapak terbuka =====
+let orbPos = null;
+function drawOrb(res) {
+  const a = lv.orb;
+  if (a < 0.01) return;
+  const t = tNow / 1000;
+  const pts = res.landmarks.map(lm => ({ x: (1 - lm[9].x) * W, y: lm[9].y * H }));
+  let c = pts.length ? { x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
+                         y: pts.reduce((s, p) => s + p.y, 0) / pts.length } : (orbPos || { x: W / 2, y: H / 2 });
+  let r = W * 0.08;
+  if (pts.length >= 2) r = Math.max(W * 0.04, Math.min(W * 0.28, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) * 0.4));
+  orbPos = orbPos ? { x: orbPos.x + (c.x - orbPos.x) * 0.4, y: orbPos.y + (c.y - orbPos.y) * 0.4 } : c;
+  r *= a * (1 + 0.08 * Math.sin(t * 12));
+  ctx.save(); ctx.globalCompositeOperation = "lighter";
+  // petir dari tangan ke orb
+  ctx.lineWidth = 2; ctx.strokeStyle = "rgba(120,240,255,0.9)"; ctx.shadowColor = "#7df9ff"; ctx.shadowBlur = 14;
+  pts.forEach(p => {
+    ctx.beginPath(); ctx.moveTo(p.x, p.y);
+    for (let k = 1; k <= 6; k++) {
+      const f = k / 6;
+      ctx.lineTo(p.x + (orbPos.x - p.x) * f + (Math.random() - 0.5) * 24 * (1 - f),
+                 p.y + (orbPos.y - p.y) * f + (Math.random() - 0.5) * 24 * (1 - f));
+    }
+    ctx.stroke();
+  });
+  const g = ctx.createRadialGradient(orbPos.x, orbPos.y, 0, orbPos.x, orbPos.y, r * 1.8);
+  g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(0.3, "rgba(120,240,255,0.85)");
+  g.addColorStop(1, "rgba(60,80,255,0)");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(orbPos.x, orbPos.y, r * 1.8, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowBlur = 0; ctx.lineWidth = 2;
+  for (let k = 0; k < 3; k++) {
+    ctx.strokeStyle = `hsla(${190 + k * 40},100%,70%,0.7)`;
+    ctx.beginPath(); ctx.ellipse(orbPos.x, orbPos.y, r * 1.3, r * 0.45, t * (1 + k * 0.6) + k * 1.1, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.fillStyle = "#fff";
+  for (let k = 0; k < 8; k++) {
+    const ang = t * 3 + k * Math.PI / 4;
+    ctx.beginPath(); ctx.arc(orbPos.x + Math.cos(ang) * r * 1.6, orbPos.y + Math.sin(ang) * r * 1.6, 3, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ===== Sparkle: tanda peace =====
+let stars = [];
+function starPath(x, y, r) {
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const ang = i * Math.PI / 4, rr = i % 2 ? r * 0.3 : r;
+    ctx.lineTo(x + Math.cos(ang) * rr, y + Math.sin(ang) * rr);
+  }
+  ctx.closePath();
+}
+function drawSparkle(res, active) {
+  if (active === "sparkle" && Math.random() < 0.2) sfxTinkle();
+  if (active === "sparkle")
+    for (const lm of res.landmarks) for (const i of [8, 12]) for (let k = 0; k < 2; k++)
+      stars.push({ x: (1 - lm[i].x) * W, y: lm[i].y * H, vx: (Math.random() - 0.5) * 3,
+        vy: (Math.random() - 0.5) * 3 + 0.6, s: 6 + Math.random() * 12, hue: Math.random() * 360, life: 1 });
+  if (stars.length > 400) stars.splice(0, stars.length - 400);
+  ctx.save(); ctx.globalCompositeOperation = "lighter";
+  stars = stars.filter(p => {
+    p.x += p.vx; p.y += p.vy; p.vy += 0.05; p.life -= 0.02;
+    ctx.globalAlpha = Math.max(0, p.life);
+    ctx.fillStyle = `hsl(${p.hue},100%,65%)`; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 10;
+    starPath(p.x, p.y, p.s * (0.4 + p.life * 0.6)); ctx.fill();
+    return p.life > 0;
+  });
+  ctx.restore();
+}
+
+// ================= Suara (Web Audio, tanpa file) =================
+let AC = null, master = null, dest = null, muted = false, humGain, rainGain, lastKick = 0;
+function initAudio() {
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  master = AC.createGain(); master.gain.value = 0.6;
+  master.connect(AC.destination);
+  dest = AC.createMediaStreamDestination(); master.connect(dest);
+  // dengung orb
+  const hum = AC.createOscillator(); hum.type = "sawtooth"; hum.frequency.value = 90;
+  const lp = AC.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 400;
+  humGain = AC.createGain(); humGain.gain.value = 0;
+  hum.connect(lp); lp.connect(humGain); humGain.connect(master); hum.start();
+  // suara hujan
+  const rain = AC.createBufferSource(); rain.buffer = noiseBuf(2); rain.loop = true;
+  const bp = AC.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 3000;
+  rainGain = AC.createGain(); rainGain.gain.value = 0;
+  rain.connect(bp); bp.connect(rainGain); rainGain.connect(master); rain.start();
+}
+function noiseBuf(sec) {
+  const b = AC.createBuffer(1, AC.sampleRate * sec, AC.sampleRate), c = b.getChannelData(0);
+  for (let i = 0; i < c.length; i++) c[i] = Math.random() * 2 - 1;
+  return b;
+}
+function env(g, t, peak, dur) {
+  g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+}
+function noiseHit(filterType, f0, f1, peak, dur) {
+  if (!AC) return;
+  const t = AC.currentTime, src = AC.createBufferSource(); src.buffer = noiseBuf(dur);
+  const f = AC.createBiquadFilter(); f.type = filterType;
+  f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = AC.createGain(); env(g, t, peak, dur);
+  src.connect(f); f.connect(g); g.connect(master); src.start(t);
+}
+function tone(type, f0, f1, peak, dur) {
+  if (!AC) return;
+  const t = AC.currentTime, o = AC.createOscillator(); o.type = type;
+  o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = AC.createGain(); env(g, t, peak, dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur);
+}
+const sfxThunder = () => noiseHit("lowpass", 600, 60, 1.2, 1.8);
+const sfxPop = () => { noiseHit("highpass", 1500, 800, 0.5, 0.3); tone("sine", 700, 80, 0.5, 0.35); };
+const sfxKick = () => tone("sine", 160, 40, 0.9, 0.22);
+const sfxChime = () => tone("triangle", [523, 659, 784, 988][Math.floor(Math.random() * 4)], 1, 0.25, 0.7);
+const sfxTinkle = () => tone("sine", 1800 + Math.random() * 1800, 1, 0.12, 0.25);
+
+function updateAudio(now) {
+  if (!AC) return;
+  humGain.gain.setTargetAtTime(lv.orb * 0.13, AC.currentTime, 0.1);
+  rainGain.gain.setTargetAtTime(lv.storm * 0.12, AC.currentTime, 0.15);
+  if (lv.club > 0.5 && now - lastKick > 480) { lastKick = now; sfxKick(); }
+}
+
+// ================= Mahkota neon di kepala =================
+let faceLm = null, faceRes = null, crownOn = true, frameN = 0;
+function drawCrown() {
+  if (!crownOn || !faceRes || !faceRes.faceLandmarks.length) return;
+  const t = tNow / 1000;
+  for (const lm of faceRes.faceLandmarks) {
+    const P = i => ({ x: (1 - lm[i].x) * W, y: lm[i].y * H });
+    let a = P(234), b = P(454);
+    if (a.x > b.x) [a, b] = [b, a];
+    const fw = Math.hypot(b.x - a.x, b.y - a.y), ang = Math.atan2(b.y - a.y, b.x - a.x);
+    const top = P(10), chin = P(152);
+    const ux = (top.x - chin.x), uy = (top.y - chin.y), ul = Math.hypot(ux, uy) || 1;
+    const bx = top.x + ux / ul * fw * 0.05, by = top.y + uy / ul * fw * 0.05;
+    const w = fw * 0.95, h = fw * 0.5;
+    const pts = [[-w/2, 0], [-w/2, -h*0.7], [-w/4, -h*0.35], [0, -h], [w/4, -h*0.35], [w/2, -h*0.7], [w/2, 0]];
+    ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
+    ctx.lineJoin = "round"; ctx.lineWidth = 4;
+    const g = ctx.createLinearGradient(-w/2, 0, w/2, 0);
+    for (let k = 0; k <= 4; k++) g.addColorStop(k / 4, `hsl(${(t * 90 + k * 60) % 360},100%,60%)`);
+    ctx.strokeStyle = g; ctx.shadowColor = "#ff3df0"; ctx.shadowBlur = 20;
+    ctx.fillStyle = "rgba(255,255,255,0.12)";
+    ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    [[-w/2, -h*0.7], [0, -h], [w/2, -h*0.7]].forEach(([x, y], i) => {
+      ctx.fillStyle = `hsl(${(t * 120 + i * 120) % 360},100%,70%)`; ctx.shadowBlur = 16;
+      ctx.beginPath(); ctx.arc(x, y, fw * 0.035, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.restore();
+  }
+}
+
 const LABELS = { storm: "FILTER: EXTREME THUNDERSTORM", love: "FILTER: FLYING LOVE",
-  club: "FILTER: CYBERPUNK LASER CLUB", fire: "FILTER: GOLDEN FIREWORKS" };
-const SKEL = { storm: "#4aa8ff", love: "#ff4fd8", fire: "#ffe600" };
+  club: "FILTER: CYBERPUNK LASER CLUB", fire: "FILTER: GOLDEN FIREWORKS",
+  orb: "FILTER: ENERGY ORB", sparkle: "FILTER: RAINBOW SPARKLE" };
+const SKEL = { storm: "#4aa8ff", love: "#ff4fd8", fire: "#ffe600", orb: "#7df9ff" };
 const HINTS = { storm: "Dua jempol ke bawah", love: "Dua tangan bentuk hati",
-  club: "Dua tangan rock", fire: "Dua jempol ke atas", draw: "Menulis: gerakkan telunjuk" };
+  club: "Dua tangan rock", fire: "Dua jempol ke atas", orb: "Dua telapak terbuka, jauhkan/dekatkan", sparkle: "Tanda peace", draw: "Menulis: gerakkan telunjuk" };
 
 // ================= Loop utama =================
 let active = null;
@@ -485,17 +651,26 @@ function loop() {
     tint("#1f3f9a", 0.4 * lv.storm);
     tint("#ff3cc0", 0.38 * lv.love);
     tint("#0a0020", 0.45 * lv.club);
+    tint("#05103a", 0.35 * lv.orb);
     drawStorm(res);
     drawLove(handCenter(res), active);
     drawClub(res);
     drawFire(active, tNow);
+    drawOrb(res);
+    drawSparkle(res, active);
 
     ctx.drawImage(drawCv, 0, 0);
+
+    if (faceLm && crownOn && ++frameN % 2 === 0) {
+      try { faceRes = faceLm.detectForVideo(video, tNow); } catch (e) {}
+    }
+    drawCrown();
+    updateAudio(tNow);
 
     let top = null, max = 0.3;
     for (const k in lv) if (lv[k] > max) { max = lv[k]; top = k; }
     const color = top ? (SKEL[top] || "#fff") : "#00e5ff";
-    drawSkeleton(res, color, top === "club", active === "draw" ? 0.5 : 1);
+    drawSkeleton(res, color, top === "club" || top === "sparkle", active === "draw" ? 0.5 : 1);
 
     if (drawing && pen) {
       ctx.save(); ctx.fillStyle = PALETTE[colorIdx];
@@ -508,7 +683,7 @@ function loop() {
       ctx.fillStyle = c; ctx.shadowColor = c; ctx.shadowBlur = 12;
       ctx.fillText(LABELS[top], W * 0.03, H * 0.15); ctx.restore();
     }
-    statusEl.textContent = active ? HINTS[active] : "Coba gestur: hati, rock, jempol, atau telunjuk";
+    statusEl.textContent = active ? HINTS[active] : "Coba gestur: hati, rock, jempol, peace, telapak, atau telunjuk";
   }
   requestAnimationFrame(loop);
 }
@@ -525,6 +700,7 @@ startBtn.onclick = async () => {
   startBtn.disabled = true;
   statusEl.textContent = "Memuat model...";
   try {
+    try { initAudio(); } catch (e) { AC = null; }
     const fileset = await FilesetResolver.forVisionTasks(
       "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
     handLandmarker = await HandLandmarker.createFromOptions(fileset, {
@@ -533,6 +709,13 @@ startBtn.onclick = async () => {
       runningMode: "VIDEO",
       numHands: 2
     });
+    try {
+      faceLm = await FaceLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath:
+          "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task" },
+        runningMode: "VIDEO", numFaces: 1
+      });
+    } catch (e) { faceLm = null; crownBtn.textContent = "Mahkota: gagal"; }
     const stream = await navigator.mediaDevices.getUserMedia(
       { video: { facingMode: "user" }, audio: false });
     video.srcObject = stream;
@@ -542,7 +725,7 @@ startBtn.onclick = async () => {
     drawCv = document.createElement("canvas");
     drawCv.width = W; drawCv.height = H;
     dctx = drawCv.getContext("2d");
-    recBtn.disabled = false;
+    recBtn.disabled = false; snapBtn.disabled = false;
     loop();
   } catch (e) {
     statusEl.textContent = "Gagal: " + e.message;
@@ -550,11 +733,32 @@ startBtn.onclick = async () => {
   }
 };
 
+sndBtn.onclick = () => {
+  muted = !muted;
+  if (master) master.gain.value = muted ? 0 : 0.6;
+  sndBtn.textContent = "Suara: " + (muted ? "Off" : "On");
+};
+crownBtn.onclick = () => {
+  if (!faceLm) return;
+  crownOn = !crownOn; faceRes = null;
+  crownBtn.textContent = "Mahkota: " + (crownOn ? "On" : "Off");
+};
+
+snapBtn.onclick = () => {
+  if (!W) return;
+  canvas.toBlob(b => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(b); a.download = "foto.png"; a.click();
+  });
+};
+
 let recorder, chunks = [];
 recBtn.onclick = () => {
   if (recorder && recorder.state === "recording") { recorder.stop(); return; }
   chunks = [];
-  recorder = new MediaRecorder(canvas.captureStream(30));
+  const cs = canvas.captureStream(30);
+  if (dest) dest.stream.getAudioTracks().forEach(t => cs.addTrack(t));
+  recorder = new MediaRecorder(cs);
   recorder.ondataavailable = e => chunks.push(e.data);
   recorder.onstop = () => {
     const blob = new Blob(chunks, { type: recorder.mimeType });
