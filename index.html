@@ -57,13 +57,20 @@ function classifyHand(lm) {
   const size = d(lm[0], lm[9]);
   const [idx, mid, ring, pinky] =
     TIPS.map((t, i) => d(lm[t], lm[0]) > d(lm[PIPS[i]], lm[0]) * 1.1);
+  // untuk jempol: jari lain cukup "tidak terbuka", toleransi lebih longgar
+  const [fi, fm, fr, fp] =
+    TIPS.map((t, i) => d(lm[t], lm[0]) > d(lm[PIPS[i]], lm[0]) * 1.3);
   let kind = null;
   if (idx && !mid && !ring && !pinky) kind = "point";
   else if (idx && pinky && !mid && !ring) kind = "rock";
-  else if (!idx && !mid && !ring && !pinky) {
-    const dy = (lm[2].y - lm[4].y) * H;
-    if (dy > 0.6 * size && lm[4].y < lm[3].y) kind = "thumbs_up";
-    else if (-dy > 0.6 * size && lm[4].y > lm[3].y) kind = "thumbs_down";
+  else if (!fi && !fm && !fr && !fp) {
+    // arah jempol: dari pangkal (lm[2]) ke ujung (lm[4]); harus dominan vertikal
+    const dx = (lm[4].x - lm[2].x) * W;
+    const dy = (lm[2].y - lm[4].y) * H;       // positif = ke atas
+    const len = Math.hypot(dx, dy);
+    const extended = len > 0.35 * size;
+    const vertical = Math.abs(dy) > Math.abs(dx) * 1.1;
+    if (extended && vertical) kind = dy > 0 ? "thumbs_up" : "thumbs_down";
   }
   return { lm, size, kind };
 }
