@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Efek Reaksi</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #fff;
+    font-family: system-ui, sans-serif; }
+  #wrap { position: relative; height: 100%; display: flex;
+    align-items: center; justify-content: center; }
+  canvas { max-width: 100%; max-height: 100%; }
+  video { display: none; }
+  #bar { position: absolute; bottom: 16px; left: 0; right: 0;
+    display: flex; gap: 12px; justify-content: center; }
+  button { padding: 12px 20px; border: 0; border-radius: 24px;
+    font-size: 16px; background: #fff; color: #000; }
+  #status { position: absolute; top: 12px; left: 0; right: 0;
+    text-align: center; font-size: 14px; opacity: .85; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <video id="video" playsinline muted></video>
+  <canvas id="canvas"></canvas>
+  <div id="status">Tekan Mulai</div>
+  <div id="bar">
+    <button id="start">Mulai</button>
+    <button id="rec" disabled>Rekam</button>
+  </div>
+</div>
+
+<script type="module">
+import { HandLandmarker, FilesetResolver } from
+  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm";
+
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const statusEl = document.getElementById("status");
+const startBtn = document.getElementById("start");
+const recBtn = document.getElementById("rec");
+
+const HOLD_MS = 400;           // gestur ditahan sebentar dulu
+const TIPS = [8, 12, 16, 20];  // telunjuk, tengah, manis, kelingking
+const PIPS = [6, 10, 14, 18];
+let handLandmarker, particles = [];
+let heldKind = null, heldSince = 0;
+
+function classify(lm) {
+  const [idx, mid, ring, pinky] = TIPS.map((t, i) => lm[t].y < lm[PIPS[i]].y);
+  if (idx && mid && !ring && !pinky) return "peace";
+  const thumbUp = lm[4].y < lm[3].y && lm[3].y < lm[2].y;
+  if (thumbUp && !(idx || mid || ring || pinky)) return "thumbs_up";
+  return null;
+}
+
+const rc = () => `hsl(${Math.random() * 360}, 85%, 60%)`;
+
+function spawn(kind) {
+  const w = canvas.width, h = canvas.height;
+  if (kind === "peace") {
+    particles.push({ t: "balloon", x: Math.random() * w, y: h + 50,
+      vx: (Math.random() - .5) * 1.2, vy: -(3 + Math.random() * 3), c: rc() });
+  } else if (kind === "thumbs_up") {
+    for (let i = 0; i < 4; i++)
+      particles.push({ t: "confetti", x: Math.random() * w, y: -10,
+        vx: (Math.random() - .5) * 4, vy: 3 + Math.random() * 5, c: rc() });
+  }
+}
+
+function drawParticles() {
+  const h = canvas.height;
+  particles = particles.filter(p => {
+    p.x += p.vx; p.y += p.vy;
+    ctx.fillStyle = p.c;
+    if (p.t === "balloon") {
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, 28, 36, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#ddd"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y + 36);
+      ctx.lineTo(p.x, p.y + 95); ctx.stroke();
+      return p.y > -120;
+    }
+    ctx.fillRect(p.x, p.y, 9, 6);
+    return p.y < h + 20;
+  });
+}
+
+function loop() {
+  if (video.readyState >= 2) {
+    // gambar video dengan efek cermin
+    ctx.save();
+    ctx.scale(-1, 1);
+    ctx.drawImage(video, -canvas.width, 0, canvas.width, canvas.height);
+    ctx.restore();
+
+    const res = handLandmarker.detectForVideo(video, performance.now());
+    let kind = null;
+    for (const lm of res.landmarks) kind = classify(lm) || kind;
+
+    const now = performance.now();
+    if (kind !== heldKind) { heldKind = kind; heldSince = now; }
+    if (kind && now - heldSince >= HOLD_MS) spawn(kind);
+
+    drawParticles();
+  }
+  requestAnimationFrame(loop);
+}
+
+startBtn.onclick = async () => {
+  startBtn.disabled = true;
+  statusEl.textContent = "Memuat model...";
+  try {
+    const fileset = await FilesetResolver.forVisionTasks(
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    handLandmarker = await HandLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath:
+        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task" },
+      runningMode: "VIDEO",
+      numHands: 2
+    });
+    const stream = await navigator.mediaDevices.getUserMedia(
+      { video: { facingMode: "user" }, audio: false });
+    video.srcObject = stream;
+    await video.play();
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    statusEl.textContent = "Coba gestur peace atau jempol ke atas";
+    recBtn.disabled = false;
+    loop();
+  } catch (e) {
+    statusEl.textContent = "Gagal: " + e.message;
+    startBtn.disabled = false;
+  }
+};
+
+let recorder, chunks = [];
+recBtn.onclick = () => {
+  if (recorder && recorder.state === "recording") {
+    recorder.stop();
+    return;
+  }
+  chunks = [];
+  recorder = new MediaRecorder(canvas.captureStream(30));
+  recorder.ondataavailable = e => chunks.push(e.data);
+  recorder.onstop = () => {
+    const blob = new Blob(chunks, { type: recorder.mimeType });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "reaksi." + (recorder.mimeType.includes("mp4") ? "mp4" : "webm");
+    a.click();
+    recBtn.textContent = "Rekam";
+  };
+  recorder.start();
+  recBtn.textContent = "Berhenti";
+};
+</script>
+</body>
+</html>
