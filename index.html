@@ -29,8 +29,8 @@
     <button id="rec" disabled>Rekam</button>
     <button id="snap" disabled>Foto</button>
     <button id="snd">Suara: On</button>
-    <button id="crown">Mahkota: On</button>
-    <button id="skin">Kulit: Lembut</button>
+    <button id="crown">Telinga: On</button>
+    <button id="mask">Topeng: Cyber Mesh</button>
     <button id="color">Warna</button>
     <button id="clear">Hapus</button>
   </div>
@@ -49,7 +49,7 @@ const recBtn = document.getElementById("rec");
 const snapBtn = document.getElementById("snap");
 const sndBtn = document.getElementById("snd");
 const crownBtn = document.getElementById("crown");
-const skinBtn = document.getElementById("skin");
+const maskBtn = document.getElementById("mask");
 const colorBtn = document.getElementById("color");
 const clearBtn = document.getElementById("clear");
 
@@ -597,74 +597,160 @@ function updateAudio(now) {
   if (lv.club > 0.5 && now - lastKick > 480) { lastKick = now; sfxKick(); }
 }
 
-// ================= Mahkota neon di kepala =================
+// ================= Telinga neon di kepala =================
 let faceLm = null, faceRes = null, crownOn = true, frameN = 0;
-function drawCrown() {
-  if (!crownOn || !faceRes || !faceRes.faceLandmarks.length) return;
-  const t = tNow / 1000;
-  for (const lm of faceRes.faceLandmarks) {
-    const P = i => ({ x: (1 - lm[i].x) * W, y: lm[i].y * H });
-    let a = P(234), b = P(454);
-    if (a.x > b.x) [a, b] = [b, a];
-    const fw = Math.hypot(b.x - a.x, b.y - a.y), ang = Math.atan2(b.y - a.y, b.x - a.x);
-    const top = P(10), chin = P(152);
-    const ux = (top.x - chin.x), uy = (top.y - chin.y), ul = Math.hypot(ux, uy) || 1;
-    const bx = top.x + ux / ul * fw * 0.05, by = top.y + uy / ul * fw * 0.05;
-    const w = fw * 0.95, h = fw * 0.5;
-    const pts = [[-w/2, 0], [-w/2, -h*0.7], [-w/4, -h*0.35], [0, -h], [w/4, -h*0.35], [w/2, -h*0.7], [w/2, 0]];
-    ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
-    ctx.lineJoin = "round"; ctx.lineWidth = 4;
-    const g = ctx.createLinearGradient(-w/2, 0, w/2, 0);
-    for (let k = 0; k <= 4; k++) g.addColorStop(k / 4, `hsl(${(t * 90 + k * 60) % 360},100%,60%)`);
-    ctx.strokeStyle = g; ctx.shadowColor = "#ff3df0"; ctx.shadowBlur = 20;
-    ctx.fillStyle = "rgba(255,255,255,0.12)";
-    ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
-    ctx.fill(); ctx.stroke();
-    [[-w/2, -h*0.7], [0, -h], [w/2, -h*0.7]].forEach(([x, y], i) => {
-      ctx.fillStyle = `hsl(${(t * 120 + i * 120) % 360},100%,70%)`; ctx.shadowBlur = 16;
-      ctx.beginPath(); ctx.arc(x, y, fw * 0.035, 0, Math.PI * 2); ctx.fill();
-    });
-    ctx.restore();
+const ear = [{ a: 0, v: 0 }, { a: 0, v: 0 }];
+let prevHead = null, perk = 0;
+function drawEars() {
+  if (!crownOn || !faceRes || !faceRes.faceLandmarks.length) { prevHead = null; return; }
+  const lm = faceRes.faceLandmarks[0], t = tNow / 1000;
+  let a = mP(lm, 234), b = mP(lm, 454);
+  if (a.x > b.x) [a, b] = [b, a];
+  const fw = Math.hypot(b.x - a.x, b.y - a.y), ang = Math.atan2(b.y - a.y, b.x - a.x);
+  const top = mP(lm, 10), chin = mP(lm, 152);
+  const ux = top.x - chin.x, uy = top.y - chin.y, ul = Math.hypot(ux, uy) || 1;
+  const bx = top.x + ux / ul * fw * 0.03, by = top.y + uy / ul * fw * 0.03;
+
+  // mulut terbuka -> telinga tegak girang
+  const m1 = mP(lm, 13), m2 = mP(lm, 14);
+  perk += ((Math.hypot(m1.x - m2.x, m1.y - m2.y) / ul > 0.07 ? 1 : 0) - perk) * 0.25;
+
+  // gerakan kepala menendang telinga (efek goyang)
+  if (prevHead) {
+    const dx = bx - prevHead.x, dy = by - prevHead.y, da = ang - prevHead.ang;
+    ear.forEach((e, i) => { e.v += -dx * 0.004 - da * 1.5 + dy * 0.003 * (i ? 1 : -1); });
   }
+  prevHead = { x: bx, y: by, ang };
+
+  ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
+  ear.forEach((e, i) => {
+    const side = i ? 1 : -1;
+    const flick = Math.pow(Math.max(0, Math.sin(t * (1.3 + i * 0.45) + i * 2)), 14) * 0.4;  // kedutan
+    const target = side * (0.28 + perk * 0.2) - side * flick + Math.sin(t * 2 + i) * 0.03;
+    e.v += (target - e.a) * 0.18; e.v *= 0.72; e.a += e.v;
+    const bw = fw * 0.36, h = fw * 0.42 * (1 + perk * 0.15);
+    ctx.save();
+    ctx.translate(side * fw * 0.3, 0); ctx.rotate(e.a);
+    ctx.lineJoin = "round";
+    const tri = (w, hh, dy) => {
+      ctx.beginPath(); ctx.moveTo(-w / 2, -dy);
+      ctx.quadraticCurveTo(-w * 0.5, -dy - hh * 0.8, 0, -dy - hh);
+      ctx.quadraticCurveTo(w * 0.5, -dy - hh * 0.8, w / 2, -dy); ctx.closePath();
+    };
+    const g = ctx.createLinearGradient(0, 0, 0, -h);
+    g.addColorStop(0, "#1c1530"); g.addColorStop(1, "#4a2a7a");
+    tri(bw, h, 0);
+    ctx.fillStyle = g; ctx.strokeStyle = `hsl(${(t * 60 + i * 40) % 360},100%,68%)`;
+    ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 16; ctx.lineWidth = 3.5;
+    ctx.fill(); ctx.stroke();
+    ctx.shadowBlur = 0;
+    tri(bw * 0.55, h * 0.6, fw * 0.025);
+    ctx.fillStyle = "rgba(255,150,225,0.9)"; ctx.fill();
+    ctx.restore();
+  });
+  ctx.restore();
 }
 
-// ================= Kulit halus & cerah =================
-let beauty = 1;                       // 0 = mati, 1 = lembut, 2 = kuat
-const BEAUTY_NAME = ["Off", "Lembut", "Kuat"], BEAUTY_A = [0, 0.6, 0.9];
+// ================= Topeng wajah =================
+let maskStyle = 1;                    // 0 mati, 1 Cyber Mesh, 2 Emas, 3 Galaxy
+const MASK_NAME = ["Off", "Cyber Mesh", "Emas", "Galaxy"];
 const OVAL = [10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
-const HOLES = [
-  [33,7,163,144,145,153,154,155,133,173,157,158,159,160,161,246],       // mata kiri
-  [362,382,381,380,374,373,390,249,263,466,388,387,386,385,384,398],    // mata kanan
-  [61,146,91,181,84,17,314,405,321,375,291,409,270,269,267,0,37,39,40,185], // bibir
-  [70,63,105,66,107,55,65,52,53,46],                                    // alis kiri
-  [300,293,334,296,336,285,295,282,283,276]                             // alis kanan
-];
-const smallCv = document.createElement("canvas"), sctx = smallCv.getContext("2d");
+const EYE_L = [33,7,163,144,145,153,154,155,133,173,157,158,159,160,161,246];
+const EYE_R = [362,382,381,380,374,373,390,249,263,466,388,387,386,385,384,398];
+const LIPS = [61,146,91,181,84,17,314,405,321,375,291,409,270,269,267,0,37,39,40,185];
+const VEN = [127,162,21,54,103,67,109,10,338,297,332,284,251,389,356,352,280,4,50,123];
+const GSTARS = Array.from({ length: 60 }, () => ({ u: Math.random(), v: Math.random(), ph: Math.random() * 6 }));
+const mP = (lm, i) => ({ x: (1 - lm[i].x) * W, y: lm[i].y * H });
+function addPath(lm, idx) {
+  idx.forEach((i, k) => { const p = mP(lm, i); k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); });
+  ctx.closePath();
+}
+function eyeGlow(lm, fw, hue) {
+  ctx.save(); ctx.globalCompositeOperation = "lighter";
+  for (const ids of [EYE_L, EYE_R]) {
+    let x = 0, y = 0;
+    ids.forEach(i => { const p = mP(lm, i); x += p.x; y += p.y; });
+    x /= ids.length; y /= ids.length;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, fw * 0.2);
+    g.addColorStop(0, `hsla(${hue},100%,85%,0.9)`); g.addColorStop(1, `hsla(${hue},100%,60%,0)`);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, fw * 0.2, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
 
-function applyBeauty() {
-  if (!beauty || !faceRes || !faceRes.faceLandmarks.length) return;
-  const sw = Math.max(16, Math.round(W / (beauty === 2 ? 10 : 6)));
-  smallCv.width = sw; smallCv.height = Math.max(16, Math.round(sw * H / W));
-  sctx.drawImage(canvas, 0, 0, smallCv.width, smallCv.height);      // versi buram dari video
+function drawMask() {
+  if (!maskStyle || !faceRes || !faceRes.faceLandmarks.length) return;
+  const t = tNow / 1000;
   for (const lm of faceRes.faceLandmarks) {
+    const a = mP(lm, 234), b = mP(lm, 454), fw = Math.hypot(a.x - b.x, a.y - b.y);
+    const top = mP(lm, 10), chin = mP(lm, 152), fh = Math.hypot(top.x - chin.x, top.y - chin.y);
+    const hue = [0, 185, 45, 280][maskStyle];
     ctx.save();
-    ctx.beginPath();
-    [OVAL, ...HOLES].forEach(idx => {
-      idx.forEach((i, k) => {
-        const x = (1 - lm[i].x) * W, y = lm[i].y * H;
-        k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    ctx.lineJoin = "round";
+    if (maskStyle === 1) {                                  // ---- Cyber Mesh
+      const tess = FaceLandmarker.FACE_LANDMARKS_TESSELATION || [];
+      ctx.globalCompositeOperation = "lighter";
+      ctx.strokeStyle = `hsla(${hue},100%,65%,0.5)`; ctx.lineWidth = 1;
+      ctx.beginPath();
+      tess.forEach(c => { const p = mP(lm, c.start), q = mP(lm, c.end); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); });
+      ctx.stroke();
+      ctx.save();                                           // garis scan naik turun
+      ctx.beginPath(); addPath(lm, OVAL); ctx.clip();
+      const y = top.y + ((t * 0.7) % 1) * fh, sg = ctx.createLinearGradient(0, y - fh * 0.1, 0, y + fh * 0.1);
+      sg.addColorStop(0, "rgba(255,60,240,0)"); sg.addColorStop(0.5, "rgba(255,60,240,0.7)"); sg.addColorStop(1, "rgba(255,60,240,0)");
+      ctx.fillStyle = sg; ctx.fillRect(0, y - fh * 0.1, W, fh * 0.2);
+      ctx.restore();
+      ctx.strokeStyle = "#ff3df0"; ctx.shadowColor = "#ff3df0"; ctx.shadowBlur = 14; ctx.lineWidth = 2.5;
+      [OVAL, EYE_L, EYE_R, LIPS].forEach(idx => { ctx.beginPath(); addPath(lm, idx); ctx.stroke(); });
+    } else if (maskStyle === 2) {                           // ---- Topeng emas
+      ctx.beginPath(); addPath(lm, VEN); addPath(lm, EYE_L); addPath(lm, EYE_R);
+      const g = ctx.createLinearGradient(0, top.y, 0, chin.y);
+      g.addColorStop(0, "#fff2a8"); g.addColorStop(0.5, "#d4a017"); g.addColorStop(1, "#7a5200");
+      ctx.fillStyle = g; ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 18; ctx.fill("evenodd");
+      ctx.shadowBlur = 0;
+      const sp = ((t * 0.5) % 1.6) - 0.3, c = v => Math.max(0, Math.min(1, v));
+      const sh = ctx.createLinearGradient(a.x, top.y, b.x, chin.y);
+      sh.addColorStop(c(sp - 0.15), "rgba(255,255,255,0)"); sh.addColorStop(c(sp), "rgba(255,255,255,0.65)");
+      sh.addColorStop(c(sp + 0.15), "rgba(255,255,255,0)");
+      ctx.fillStyle = sh; ctx.fill("evenodd");
+      ctx.strokeStyle = "#5a3a00"; ctx.lineWidth = 3;
+      ctx.beginPath(); addPath(lm, EYE_L); ctx.stroke(); ctx.beginPath(); addPath(lm, EYE_R); ctx.stroke();
+      ctx.strokeStyle = "#fff0a0"; ctx.lineWidth = 2; ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 10;
+      ctx.beginPath(); addPath(lm, VEN); ctx.stroke();
+      [[9, 0.05], [127, 0.03], [356, 0.03]].forEach(([i, r]) => {   // permata
+        const p = mP(lm, i), gg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, fw * r);
+        gg.addColorStop(0, "#fff"); gg.addColorStop(0.4, "#ff2b4a"); gg.addColorStop(1, "#7a0010");
+        ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(p.x, p.y, fw * r, 0, Math.PI * 2); ctx.fill();
       });
-      ctx.closePath();
-    });
-    ctx.clip("evenodd");                                           // mata, alis, bibir tetap tajam
-    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
-    ctx.globalAlpha = BEAUTY_A[beauty];
-    ctx.drawImage(smallCv, 0, 0, W, H);
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = "screen";                       // cerahkan
-    ctx.fillStyle = `rgba(255,228,220,${beauty === 2 ? 0.2 : 0.12})`;
-    ctx.fillRect(0, 0, W, H);
+    } else {                                                // ---- Galaxy
+      let x0 = W, y0 = H, x1 = 0, y1 = 0;
+      OVAL.forEach(i => { const p = mP(lm, i); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); });
+      ctx.beginPath(); addPath(lm, OVAL); addPath(lm, EYE_L); addPath(lm, EYE_R); addPath(lm, LIPS);
+      ctx.save(); ctx.clip("evenodd");
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      const g = ctx.createRadialGradient(cx + Math.cos(t) * fw * 0.2, cy + Math.sin(t * 1.3) * fh * 0.2, 0, cx, cy, fw * 0.8);
+      g.addColorStop(0, `hsla(${(t * 40) % 360},90%,55%,0.85)`); g.addColorStop(0.6, "rgba(60,10,120,0.85)"); g.addColorStop(1, "rgba(10,5,40,0.9)");
+      ctx.fillStyle = g; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = "#fff";
+      GSTARS.forEach(st => {
+        ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * 2 + st.ph));
+        ctx.beginPath(); ctx.arc(x0 + st.u * (x1 - x0), y0 + st.v * (y1 - y0), 1.5 + st.ph % 2, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.restore();
+      ctx.strokeStyle = "#c77dff"; ctx.shadowColor = "#c77dff"; ctx.shadowBlur = 16; ctx.lineWidth = 2.5;
+      ctx.beginPath(); addPath(lm, OVAL); ctx.stroke();
+    }
     ctx.restore();
+    eyeGlow(lm, fw, hue);
+
+    // mulut terbuka -> semburan partikel
+    const m1 = mP(lm, 13), m2 = mP(lm, 14);
+    if (Math.hypot(m1.x - m2.x, m1.y - m2.y) / fh > 0.07) {
+      for (let k = 0; k < 3; k++)
+        stars.push({ x: m1.x, y: m1.y, vx: (Math.random() - 0.5) * 5, vy: 2 + Math.random() * 5,
+          s: 6 + Math.random() * 10, hue: hue + Math.random() * 50, life: 1 });
+      if (Math.random() < 0.1) sfxTinkle();
+    }
   }
 }
 
@@ -681,7 +767,6 @@ function loop() {
   if (video.readyState >= 2) {
     tNow = performance.now();
     ctx.save(); ctx.scale(-1, 1); ctx.drawImage(video, -W, 0, W, H); ctx.restore();
-    applyBeauty();
 
     const res = handLandmarker.detectForVideo(video, tNow);
     const { raw, hands } = detect(res);
@@ -704,10 +789,11 @@ function loop() {
 
     ctx.drawImage(drawCv, 0, 0);
 
-    if (faceLm && (crownOn || beauty) && (beauty || ++frameN % 2 === 0)) {
+    if (faceLm && (crownOn || maskStyle) && (maskStyle || ++frameN % 2 === 0)) {
       try { faceRes = faceLm.detectForVideo(video, tNow); } catch (e) {}
     }
-    drawCrown();
+    drawMask();
+    drawEars();
     updateAudio(tNow);
 
     let top = null, max = 0.3;
@@ -758,7 +844,7 @@ startBtn.onclick = async () => {
           "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task" },
         runningMode: "VIDEO", numFaces: 1
       });
-    } catch (e) { faceLm = null; crownBtn.textContent = "Mahkota: gagal"; beauty = 0; skinBtn.textContent = "Kulit: gagal"; }
+    } catch (e) { faceLm = null; crownBtn.textContent = "Telinga: gagal"; maskStyle = 0; maskBtn.textContent = "Topeng: gagal"; }
     const stream = await navigator.mediaDevices.getUserMedia(
       { video: { facingMode: "user" }, audio: false });
     video.srcObject = stream;
@@ -776,10 +862,10 @@ startBtn.onclick = async () => {
   }
 };
 
-skinBtn.onclick = () => {
+maskBtn.onclick = () => {
   if (!faceLm) return;
-  beauty = (beauty + 1) % 3;
-  skinBtn.textContent = "Kulit: " + BEAUTY_NAME[beauty];
+  maskStyle = (maskStyle + 1) % 4;
+  maskBtn.textContent = "Topeng: " + MASK_NAME[maskStyle];
 };
 
 sndBtn.onclick = () => {
@@ -790,7 +876,7 @@ sndBtn.onclick = () => {
 crownBtn.onclick = () => {
   if (!faceLm) return;
   crownOn = !crownOn;
-  crownBtn.textContent = "Mahkota: " + (crownOn ? "On" : "Off");
+  crownBtn.textContent = "Telinga: " + (crownOn ? "On" : "Off");
 };
 
 snapBtn.onclick = () => {
