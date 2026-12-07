@@ -156,8 +156,8 @@ function updatePen(hands, drawing) {
 
 // ================= Efek =================
 const lv = { storm: 0, love: 0, club: 0, fire: 0 };
-let drops = [], hearts = [], sparks = [];
-let flash = 0, bolt = null, boltLife = 0, lastBurst = 0;
+let hearts = [], sparks = [];
+let lastBurst = 0;
 
 function tint(color, a) {
   if (a <= 0.01) return;
@@ -173,38 +173,181 @@ function heartPath(x, y, s) {
   ctx.closePath();
 }
 
-function makeBolt() {
-  let x = Math.random() * W, y = 0;
-  const pts = [[x, y]];
-  while (y < H * 0.7) { x += (Math.random() - 0.5) * 60; y += 20 + Math.random() * 40; pts.push([x, y]); }
-  return pts;
+const LAYERS = [
+  { n: 12, v0: 14, v1: 18, len: 12, w: 1,   a: 0.25 },
+  { n: 10, v0: 20, v1: 26, len: 20, w: 1.5, a: 0.45 },
+  { n: 6,  v0: 30, v1: 40, len: 34, w: 2.2, a: 0.7  }
+];
+let rain = [[], [], []], splashes = [], lens = [];
+let flash = 0, flash2 = false, bolt = null, boltLife = 0;
+
+function strokePoly(pts) {
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+  ctx.stroke();
 }
 
-function drawStorm() {
-  if (lv.storm < 0.01) return;
-  const a = lv.storm;
-  if (a > 0.6 && Math.random() < 0.015) { flash = 1; bolt = makeBolt(); boltLife = 8; }
-  for (let i = 0; i < 22 * a; i++)
-    drops.push({ x: Math.random() * (W + 100), y: -20, v: 18 + Math.random() * 14 });
-  ctx.save();
-  ctx.strokeStyle = `rgba(200,225,255,${0.6 * a})`; ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  drops = drops.filter(p => {
-    p.y += p.v; p.x -= p.v * 0.1;
-    ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 4, p.y - 24);
-    return p.y < H + 30;
-  });
-  ctx.stroke();
-  if (boltLife > 0 && bolt) {
-    ctx.strokeStyle = "#fff"; ctx.shadowColor = "#8fc4ff"; ctx.shadowBlur = 25; ctx.lineWidth = 3;
-    ctx.beginPath(); bolt.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
-    ctx.stroke(); boltLife--;
+function makeBolt(x0) {
+  const main = [[x0, 0]];
+  let x = x0, y = 0;
+  while (y < H * 0.75) {
+    x += (Math.random() - 0.5) * 70; y += 18 + Math.random() * 38;
+    main.push([x, y]);
   }
-  if (flash > 0.02) {
-    ctx.shadowBlur = 0; ctx.globalAlpha = flash * 0.45; ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, W, H); flash *= 0.85;
+  const branches = [];
+  for (let k = 0; k < 2; k++) {
+    const i = 2 + Math.floor(Math.random() * Math.max(1, main.length - 4));
+    let [bx, by] = main[i];
+    const dir = Math.random() < 0.5 ? -1 : 1;
+    const b = [[bx, by]];
+    for (let j = 0; j < 5; j++) { bx += dir * (10 + Math.random() * 30); by += 12 + Math.random() * 28; b.push([bx, by]); }
+    branches.push(b);
+  }
+  return { main, branches };
+}
+
+function drawStorm(res) {
+  const a = lv.storm;
+  if (a < 0.01 && !rain.some(r => r.length) && !lens.length && !splashes.length &&
+      flash < 0.02 && boltLife <= 0) return;
+  const t = tNow / 1000;
+
+  // petir baru
+  if (a > 0.6 && boltLife <= 0 && Math.random() < 0.012) {
+    bolt = makeBolt(W * (0.1 + Math.random() * 0.8));
+    boltLife = 9; flash = 1; flash2 = Math.random() < 0.5;
+  }
+
+  // awan gelap bergerak di atas
+  ctx.save();
+  const sky = ctx.createLinearGradient(0, 0, 0, H * 0.5);
+  sky.addColorStop(0, `rgba(6,12,32,${0.85 * a})`);
+  sky.addColorStop(1, "rgba(6,12,32,0)");
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H * 0.5);
+  for (let i = 0; i < 9; i++) {
+    const cx = (((i / 8) * W + t * (12 + i * 2)) % (W * 1.4)) - W * 0.2;
+    const cy = H * (0.02 + 0.05 * Math.sin(t * 0.5 + i)) - (1 - a) * H * 0.25;
+    const r = W * (0.18 + 0.05 * (i % 3));
+    const lit = Math.round(60 + flash * 120);
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    g.addColorStop(0, `rgba(${lit},${lit + 15},${lit + 45},${0.6 * a})`);
+    g.addColorStop(1, `rgba(${lit},${lit + 15},${lit + 45},0)`);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
+
+  // kotak tangan, supaya hujan memercik di tangan
+  const boxes = res.landmarks.map(lm => {
+    let x0 = W, y0 = H, x1 = 0, y1 = 0;
+    for (const p of lm) {
+      const x = (1 - p.x) * W, y = p.y * H;
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    return { x0, y0, x1, y1 };
+  });
+
+  // hujan 3 lapis: jauh, tengah, dekat
+  LAYERS.forEach((L, li) => {
+    if (a > 0.02)
+      for (let i = 0; i < L.n * a; i++)
+        rain[li].push({ x: Math.random() * (W + 120), y: -L.len,
+          v: L.v0 + Math.random() * (L.v1 - L.v0) });
+    ctx.save();
+    ctx.strokeStyle = `rgba(205,225,255,${L.a})`;
+    ctx.lineWidth = L.w; ctx.lineCap = "round";
+    ctx.beginPath();
+    rain[li] = rain[li].filter(p => {
+      p.y += p.v; p.x -= p.v * 0.18;
+      if (li === 2) {
+        for (const b of boxes) {
+          if (p.x > b.x0 && p.x < b.x1 && p.y > b.y0 && p.y < b.y0 + p.v + 6) {
+            if (splashes.length < 160)
+              for (let k = 0; k < 3; k++)
+                splashes.push({ x: p.x, y: b.y0 + Math.random() * 10,
+                  vx: (Math.random() - 0.5) * 4, vy: -(2 + Math.random() * 3), life: 1 });
+            return false;
+          }
+        }
+        if (p.y > H * 0.94) {
+          if (splashes.length < 160)
+            for (let k = 0; k < 2; k++)
+              splashes.push({ x: p.x, y: H * 0.94, vx: (Math.random() - 0.5) * 4,
+                vy: -(1.5 + Math.random() * 2.5), life: 1 });
+          return false;
+        }
+      }
+      ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + L.len * 0.18, p.y - L.len);
+      return p.y < H + L.len;
+    });
+    ctx.stroke();
+    ctx.restore();
+  });
+
+  // percikan air
+  ctx.save();
+  ctx.fillStyle = "rgba(220,235,255,0.85)";
+  splashes = splashes.filter(s => {
+    s.x += s.vx; s.y += s.vy; s.vy += 0.35; s.life -= 0.06;
+    ctx.globalAlpha = Math.max(0, s.life);
+    ctx.beginPath(); ctx.arc(s.x, s.y, 1.8, 0, Math.PI * 2); ctx.fill();
+    return s.life > 0;
+  });
+  ctx.restore();
+
+  // kabut basah di bawah
+  ctx.save();
+  const mist = ctx.createLinearGradient(0, H * 0.75, 0, H);
+  mist.addColorStop(0, "rgba(150,180,225,0)");
+  mist.addColorStop(1, `rgba(150,180,225,${0.3 * a})`);
+  ctx.fillStyle = mist; ctx.fillRect(0, H * 0.75, W, H * 0.25);
+  ctx.restore();
+
+  // tetesan air di lensa kamera, ada yang menetes turun
+  if (a > 0.3 && lens.length < 40 && Math.random() < 0.35 * a) {
+    const y = Math.random() * H;
+    lens.push({ x: Math.random() * W, y, y0: y, r: 3 + Math.random() * 6,
+      vy: 0, slid: false, life: 1 });
+  }
+  ctx.save();
+  lens = lens.filter(p => {
+    if (!p.slid && p.vy === 0 && Math.random() < 0.006) { p.vy = 1.5 + Math.random() * 2.5; p.slid = true; }
+    if (p.vy > 0) { p.y += p.vy; p.vy *= 0.985; if (p.vy < 0.25) p.vy = 0; }
+    p.life -= a > 0.05 ? 0.0012 : 0.02;
+    ctx.globalAlpha = Math.max(0, Math.min(1, p.life * 2));
+    if (p.y > p.y0) {
+      ctx.strokeStyle = "rgba(210,230,255,0.25)"; ctx.lineWidth = p.r * 0.45;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y0); ctx.lineTo(p.x, p.y); ctx.stroke();
+    }
+    const g = ctx.createRadialGradient(p.x - p.r * 0.3, p.y - p.r * 0.3, 0, p.x, p.y, p.r);
+    g.addColorStop(0, "rgba(255,255,255,0.55)");
+    g.addColorStop(1, "rgba(160,200,255,0.18)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.5)"; ctx.lineWidth = 1; ctx.stroke();
+    return p.life > 0 && p.y < H + 10;
+  });
+  ctx.restore();
+
+  // petir bercabang
+  if (boltLife > 0 && bolt) {
+    ctx.save();
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    ctx.globalAlpha = boltLife > 5 ? 1 : boltLife / 5;
+    ctx.shadowColor = "#6fa8ff"; ctx.shadowBlur = 30;
+    ctx.strokeStyle = "rgba(130,175,255,0.6)"; ctx.lineWidth = 9; strokePoly(bolt.main);
+    bolt.branches.forEach(b => { ctx.lineWidth = 5; strokePoly(b); });
+    ctx.shadowBlur = 12; ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; strokePoly(bolt.main);
+    bolt.branches.forEach(b => { ctx.lineWidth = 1.6; strokePoly(b); });
+    ctx.restore();
+    boltLife--;
+  }
+  // kilatan layar (kadang dobel)
+  if (flash > 0.02) {
+    ctx.save(); ctx.globalAlpha = flash * 0.5; ctx.fillStyle = "#cfe0ff";
+    ctx.fillRect(0, 0, W, H); ctx.restore();
+    flash *= 0.84;
+    if (flash2 && flash < 0.3) { flash = 0.9; flash2 = false; }
+  }
 }
 
 function drawLove(center, active) {
@@ -335,7 +478,7 @@ function loop() {
     tint("#1f3f9a", 0.4 * lv.storm);
     tint("#ff3cc0", 0.38 * lv.love);
     tint("#0a0020", 0.45 * lv.club);
-    drawStorm();
+    drawStorm(res);
     drawLove(handCenter(res), active);
     drawClub(res);
     drawFire(active, tNow);
